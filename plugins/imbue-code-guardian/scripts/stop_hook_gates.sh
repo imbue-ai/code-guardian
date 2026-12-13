@@ -24,7 +24,11 @@ set -euo pipefail
 #   <dir>\t<HEAD>\t<branch>\t<has_changes:true|false>
 # The root repo is the line whose <dir> is ".".
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolved without starting a process: this hook runs at the end of every turn,
+# and each process start is slow on a sandboxed host.
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+[[ "$SCRIPT_PATH" == /* ]] || SCRIPT_PATH="$PWD/$SCRIPT_PATH"
+SCRIPT_DIR="${SCRIPT_PATH%/*}"
 # shellcheck source=config_utils.sh
 source "$SCRIPT_DIR/config_utils.sh"
 
@@ -42,7 +46,7 @@ fi
 # changed dir's own append_to_prompt must flow into the single command).
 _root_cmd() {
     local base="$1" key="$2" extra
-    extra=$(read_json_config ".reviewer/settings.json" "$key" "")
+    read_json_config_into extra ".reviewer/settings.json" "$key" ""
     if [[ -n "$extra" ]]; then
         echo "$base $extra"
     else
@@ -67,6 +71,8 @@ _append_extras() {
     printf '%s %s' "$base" "${out[*]}"
 }
 
+# Parsed here, not inside the substitution below, so the reads that follow reuse it
+load_json_config ".reviewer/settings.json"
 CONVO_CMD=$(_root_cmd "${SKILL_PREFIX}verify-conversation" "verify_conversation.append_to_prompt")
 
 # Dirs (by gate) still missing a marker.
@@ -89,14 +95,16 @@ while IFS=$'\t' read -r dir head branch has_changes; do
 
     local_settings="$dir/.reviewer/settings.json"
 
-    autofix_enabled=$(read_json_config "$local_settings" "autofix.is_enabled" "true")
-    arch_enabled=$(read_json_config "$local_settings" "verify_architecture.is_enabled" "true")
+    autofix_enabled=""
+    arch_enabled=""
+    read_json_config_into autofix_enabled "$local_settings" "autofix.is_enabled" "true"
+    read_json_config_into arch_enabled "$local_settings" "verify_architecture.is_enabled" "true"
 
     # Gather each changed dir's own append_to_prompt so the unified command
     # carries every reviewed repo's extra instructions (the single /autofix /
     # /verify-architecture invocation reviews all changed dirs at once).
     if [[ "$autofix_enabled" == "true" ]]; then
-        a_extra=$(read_json_config "$local_settings" "autofix.append_to_prompt" "")
+        read_json_config_into a_extra "$local_settings" "autofix.append_to_prompt" ""
         [[ -n "$a_extra" ]] && AUTOFIX_EXTRAS+=("$a_extra")
         if [[ ! -f "$dir/.reviewer/outputs/autofix/${head}_verified.md" ]]; then
             AUTOFIX_MISSING+=("$dir")
@@ -104,7 +112,7 @@ while IFS=$'\t' read -r dir head branch has_changes; do
     fi
 
     if [[ "$arch_enabled" == "true" ]]; then
-        r_extra=$(read_json_config "$local_settings" "verify_architecture.append_to_prompt" "")
+        read_json_config_into r_extra "$local_settings" "verify_architecture.append_to_prompt" ""
         [[ -n "$r_extra" ]] && ARCH_EXTRAS+=("$r_extra")
         branch_sanitized="${branch//\//_}"
         if [[ ! -f "$dir/.reviewer/outputs/architecture/${branch_sanitized}.md" ]]; then
@@ -126,7 +134,7 @@ fi
 # Conversation review is a single, session-scoped gate keyed on the root HEAD.
 # It fires whenever ANY reviewed dir has changes (the agent did work somewhere),
 # independent of whether the root repo itself changed.
-CONVO_ENABLED=$(read_json_config ".reviewer/settings.json" "verify_conversation.is_enabled" "true")
+read_json_config_into CONVO_ENABLED ".reviewer/settings.json" "verify_conversation.is_enabled" "true"
 if [[ "$CONVO_ENABLED" == "true" ]] && [[ "$ANY_CHANGES" == "true" ]] && [[ -n "$ROOT_HEAD" ]]; then
     if [[ ! -f ".reviewer/outputs/conversation/${ROOT_HEAD}.json" ]]; then
         CONVO_NEEDED=true

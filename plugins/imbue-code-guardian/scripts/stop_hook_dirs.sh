@@ -14,7 +14,7 @@
 # unreviewed.
 #
 # Requires config_utils.sh and stop_hook_common.sh to be sourced first
-# (for read_json_array, log_error, and _log_to_file).
+# (for read_json_array_into, log_error, and _log_to_file).
 #
 # Usage:
 #   resolve_review_dirs "<root_settings_path>"   # populates REVIEW_DIRS array
@@ -27,7 +27,8 @@ resolve_review_dirs() {
     local root_gitdir
     root_gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null || echo "")
 
-    local dir this_gitdir this_toplevel
+    local dir this_gitdir this_toplevel additional_dirs
+    read_json_array_into additional_dirs "$root_settings" "stop_hook.additional_git_directories"
     while IFS= read -r dir; do
         [ -z "$dir" ] && continue
         # Root is always reviewed implicitly; ignore an explicit "." entry.
@@ -63,5 +64,5 @@ resolve_review_dirs() {
         fi
 
         REVIEW_DIRS+=("$dir")
-    done < <(read_json_array "$root_settings" "stop_hook.additional_git_directories")
+    done <<< "$additional_dirs"
 }

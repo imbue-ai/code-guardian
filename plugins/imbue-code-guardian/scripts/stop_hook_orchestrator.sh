@@ -30,9 +30,13 @@
 set -euo pipefail
 
 # Drain stdin so downstream commands don't accidentally consume the hook JSON
-cat > /dev/null 2>&1 || true
+IFS= read -r -d '' _ 2>/dev/null || true
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolved without starting a process: this hook runs at the end of every turn,
+# and each process start is slow on a sandboxed host.
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+[[ "$SCRIPT_PATH" == /* ]] || SCRIPT_PATH="$PWD/$SCRIPT_PATH"
+SCRIPT_DIR="${SCRIPT_PATH%/*}"
 
 # Anchor to the session's project root before resolving ANY relative path.
 # Claude Code runs Stop hooks in the agent's *current* working directory, which
@@ -70,7 +74,7 @@ fi
 # =========================================================================
 # Step 1: Check enabled_when (evaluated once, from the root config)
 # =========================================================================
-ENABLED_WHEN=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.enabled_when" "")
+read_json_config_into ENABLED_WHEN "$REVIEWER_SETTINGS" "stop_hook.enabled_when" ""
 if [[ -z "$ENABLED_WHEN" ]]; then
     exit 0
 fi
@@ -81,7 +85,7 @@ fi
 # Set up coordination logging now that we know the hook is enabled. Per-dir
 # pipeline steps log into each dir's own log; this root log records the
 # fan-out/aggregate decisions.
-STOP_HOOK_LOG=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl")
+read_json_config_into STOP_HOOK_LOG "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl"
 export STOP_HOOK_LOG
 export STOP_HOOK_SCRIPT_NAME="orchestrator"
 
@@ -116,15 +120,24 @@ _log_to_file "INFO" "Reviewing ${#REVIEW_DIRS[@]} dir(s): ${REVIEW_DIRS[*]}"
 # Composite state key across all dirs -- the stuck hatch and block tracking are
 # keyed on this so the whole cycle is treated as one unit. Computed from the
 # pre-merge HEADs (the state the agent left things in).
+ROOT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 _composite_state() {
-    local d h
+    local d h states="" digest
     for d in "${REVIEW_DIRS[@]}"; do
-        h=$(git -C "$d" rev-parse HEAD 2>/dev/null || echo "unknown")
-        printf '%s:%s\n' "$d" "$h"
-    done | sort | (sha1sum 2>/dev/null || shasum 2>/dev/null) | cut -d' ' -f1
+        if [[ "$d" == "." ]]; then
+            h="$ROOT_HEAD"
+        else
+            h=$(git -C "$d" rev-parse HEAD 2>/dev/null || echo "unknown")
+        fi
+        states="$states$d:$h"$'\n'
+    done
+    if [[ ${#REVIEW_DIRS[@]} -gt 1 ]]; then
+        states=$(printf '%s' "$states" | sort)$'\n'
+    fi
+    digest=$(printf '%s' "$states" | (sha1sum 2>/dev/null || shasum 2>/dev/null))
+    printf '%s\n' "${digest%% *}"
 }
 COMPOSITE=$(_composite_state)
-ROOT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 
 BLOCK_TRACKER=".reviewer/outputs/stop_hook_consecutive_blocks"
 PHASE_TMP=$(mktemp -d)
@@ -146,7 +159,7 @@ trap '
 # =========================================================================
 # Step 3: Stuck agent detection (keyed on composite state of all dirs)
 # =========================================================================
-MAX_CONSECUTIVE_BLOCKS=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.max_consecutive_blocks" "3")
+read_json_config_into MAX_CONSECUTIVE_BLOCKS "$REVIEWER_SETTINGS" "stop_hook.max_consecutive_blocks" "3"
 
 _count_consecutive_blocks() {
     if [[ ! -f "$BLOCK_TRACKER" ]]; then
@@ -188,7 +201,16 @@ for i in "${!DIR_PIDS[@]}"; do
     _log_to_file "INFO" "dir '${REVIEW_DIRS[i]}' pipeline exited with $_ec"
 done
 
-_result_get() { grep -m1 "^$2=" "$1" 2>/dev/null | cut -d= -f2- || true; }
+# Print the value of the first <key>=<value> line of a dir's result file.
+_result_get() { # <result_file> <key>
+    local line
+    while IFS= read -r line; do
+        if [[ "$line" == "$2="* ]]; then
+            printf '%s\n' "${line#*=}"
+            return
+        fi
+    done 2>/dev/null < "$1"
+}
 
 # =========================================================================
 # Step 5: Build the manifest + run the unified review-gate check
@@ -284,8 +306,12 @@ fi
 # =========================================================================
 # Success -- clear stuck tracking, write success marker
 # =========================================================================
-rm -f "$BLOCK_TRACKER"
-mkdir -p .reviewer/outputs 2>/dev/null || true
+if [[ -e "$BLOCK_TRACKER" ]]; then
+    rm -f "$BLOCK_TRACKER"
+fi
+if [[ ! -d .reviewer/outputs ]]; then
+    mkdir -p .reviewer/outputs 2>/dev/null || true
+fi
 echo "$ROOT_HEAD" > .reviewer/outputs/orchestrator_success
 
 _log_to_file "INFO" "orchestrator completed successfully (exit 0)"
