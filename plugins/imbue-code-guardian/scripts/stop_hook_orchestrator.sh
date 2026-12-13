@@ -204,12 +204,13 @@ done
 # Print the value of the first <key>=<value> line of a dir's result file.
 _result_get() { # <result_file> <key>
     local line
+    [[ -r "$1" ]] || return 0
     while IFS= read -r line; do
         if [[ "$line" == "$2="* ]]; then
             printf '%s\n' "${line#*=}"
             return
         fi
-    done 2>/dev/null < "$1"
+    done < "$1"
 }
 
 # =========================================================================

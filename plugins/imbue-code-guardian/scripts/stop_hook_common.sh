@@ -95,14 +95,15 @@ _timestamp() {
 # ---------------------------------------------------------------------------
 # JSON escaping
 # ---------------------------------------------------------------------------
-_json_escape() {
-    local s="$1"
+# Set the variable named $1 to $2 escaped for JSON embedding.
+_json_escape_into() {
+    local s="$2"
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
     s="${s//$'\n'/\\n}"
     s="${s//$'\r'/\\r}"
     s="${s//$'\t'/\\t}"
-    printf '%s' "$s"
+    printf -v "$1" '%s' "$s"
 }
 
 # ---------------------------------------------------------------------------
@@ -121,11 +122,7 @@ _log_to_file() {
     else
         eid="evt-$(head -c 16 /dev/urandom | xxd -p)"
     fi
-    escaped_msg="${msg//\\/\\\\}"
-    escaped_msg="${escaped_msg//\"/\\\"}"
-    escaped_msg="${escaped_msg//$'\n'/\\n}"
-    escaped_msg="${escaped_msg//$'\r'/\\r}"
-    escaped_msg="${escaped_msg//$'\t'/\\t}"
+    _json_escape_into escaped_msg "$msg"
     case "$STOP_HOOK_LOG" in
         */*) log_dir="${STOP_HOOK_LOG%/*}" ;;
         *) log_dir="." ;;
