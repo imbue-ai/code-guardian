@@ -138,7 +138,7 @@ while IFS= read -r _p; do
 done <<< "$_exempt_paths"
 
 if [[ "$REQUIRE_COMMITTED" == "true" ]]; then
-    # The three listings each walk the working tree, so they run side by side.
+    # The three listings are independent, so they run side by side.
     _git ls-files --others --exclude-standard -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"} > "$RESULT_FILE.untracked" &
     _untracked_pid=$!
     _git diff --cached --name-only -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"} > "$RESULT_FILE.staged" &
