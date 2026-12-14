@@ -95,6 +95,13 @@ class ConfigUtilsTests(unittest.TestCase):
             with self.subTest(shell=shell, key="empty env"):
                 env = {**self.env, "CODE_GUARDIAN_STOP_HOOK__BASE_BRANCH": ""}
                 self.assertEqual(self.read(shell, "stop_hook.base_branch", env), "feature/x")
+            with self.subTest(shell=shell, key="trailing newlines in the env and the default"):
+                env = {**self.env, "CODE_GUARDIAN_STOP_HOOK__BASE_BRANCH": "from-env\n\n"}
+                self.assertEqual(self.read(shell, "stop_hook.base_branch", env), "from-env")
+                output = self.run_script(
+                    shell, 'read_json_config_into value "$settings" stop_hook.absent $\'D\\n\\n\'; printf %s "$value"'
+                )
+                self.assertEqual(output, "D")
 
     def test_an_array_in_the_local_file_wins_even_when_empty(self):
         self.settings.write_text(json.dumps(SETTINGS))

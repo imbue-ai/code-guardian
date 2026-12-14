@@ -135,6 +135,17 @@ _config_assign() {
     fi
 }
 
+# Set the variable named $1 to the setting $2 without its trailing newlines:
+# command substitution drops them, and every reader of a setting has always
+# gone through one.
+_config_assign_setting() {
+    local _config_setting="$2"
+    while [ "${_config_setting%$'\n'}" != "$_config_setting" ]; do
+        _config_setting="${_config_setting%$'\n'}"
+    done
+    _config_assign "$1" "$_config_setting"
+}
+
 # Look up <key> in the <L|M> file of a parsed config. Returns 0 with the value
 # in _CONFIG_VALUE for a string, number or boolean; 2 when the key holds an
 # array or an object; 1 when the file does not set it.
@@ -144,11 +155,7 @@ _config_find_value() { # <config_path> <L|M> <key>
         *"${line_start}S"$'\t'"$key"$'\t'*)
             rest="${_CONFIG_SETTINGS#*"${line_start}S"$'\t'"$key"$'\t'}"
             _config_unescape _CONFIG_VALUE "${rest%%$'\n'*}"
-            # Command substitution drops trailing newlines, and every reader of
-            # a setting has always gone through one.
-            while [ "${_CONFIG_VALUE%$'\n'}" != "$_CONFIG_VALUE" ]; do
-                _CONFIG_VALUE="${_CONFIG_VALUE%$'\n'}"
-            done
+            _config_assign_setting _CONFIG_VALUE "$_CONFIG_VALUE"
             return 0
             ;;
         *"${line_start}E"$'\t'"$key"$'\n'* | *"${line_start}C"$'\t'"$key"$'\n'*)
@@ -169,7 +176,7 @@ read_json_config_into() {
     local _config_env_var
     _config_env_var_name _config_env_var "$_config_key"
     if [ -n "${!_config_env_var:-}" ]; then
-        _config_assign "$_config_variable" "${!_config_env_var}"
+        _config_assign_setting "$_config_variable" "${!_config_env_var}"
         return
     fi
 
@@ -194,7 +201,7 @@ read_json_config_into() {
             return
         fi
     done
-    _config_assign "$_config_variable" "$_config_default"
+    _config_assign_setting "$_config_variable" "$_config_default"
 }
 
 # Read a single key from a JSON config file with env-var and local-override
