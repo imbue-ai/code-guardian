@@ -26,6 +26,8 @@
 #   HAS_CHANGES=true|false whether this dir has reviewable changes vs base
 #   PR_NUMBER=<n>         PR number if one exists (empty otherwise)
 #   POLL_CI=true|false    whether the orchestrator should poll CI for this dir
+# Step 3 also leaves <result_file>.untracked and <result_file>.staged beside it;
+# the caller removes them along with the result file.
 #
 # Exit codes:
 #   0 -- non-review steps satisfied for this dir
