@@ -116,6 +116,22 @@ class ConfigUtilsTests(unittest.TestCase):
                 env = {**self.env, "CODE_GUARDIAN_STOP_HOOK__ADDITIONAL_GIT_DIRECTORIES": '["e 1", "e2"]'}
                 self.assertEqual(self.read_array(shell, "stop_hook.additional_git_directories", env), ["e 1", "e2"])
 
+    def test_an_array_or_an_array_of_objects_reads_as_jq_prints_it(self):
+        self.settings.write_text(json.dumps(SETTINGS))
+        self.local_settings.write_text(json.dumps(LOCAL_SETTINGS))
+        for shell in _shells():
+            with self.subTest(shell=shell):
+                self.assertEqual(self.read(shell, "stop_hook.additional_git_directories"), "[]")
+                self.assertEqual(
+                    json.loads(self.read(shell, "stop_hook.reviewable_markdown_paths")),
+                    SETTINGS["stop_hook"]["reviewable_markdown_paths"],
+                )
+                self.assertEqual(json.loads(self.read(shell, "stop_hook.objects")), SETTINGS["stop_hook"]["objects"])
+                self.assertEqual(
+                    self.read_array(shell, "stop_hook.objects"),
+                    json.dumps(SETTINGS["stop_hook"]["objects"][0], indent=2).splitlines(),
+                )
+
     def test_a_file_that_is_not_json_leaves_the_other_file_readable(self):
         for broken, intact in ((self.local_settings, self.settings), (self.settings, self.local_settings)):
             broken.write_text("not json {")
