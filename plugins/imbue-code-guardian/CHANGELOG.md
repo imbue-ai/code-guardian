@@ -13,7 +13,7 @@ This file starts at 0.5.0. For earlier releases, read the git history.
   the next turn until every Stop hook exits, so the hook's run time is paid at
   the end of every turn. On a sandboxed (gVisor) workspace, where each process
   start costs several milliseconds, an enabled hook that passes on a clean
-  checkout went from 1.36 s to 0.44 s median. It starts about a fifth as many
+  checkout went from 1.20 s to 0.41 s median. It starts about a fifth as many
   processes and subshells (29, down from 138):
   - A settings file and its `.local.json` sibling are parsed once per script, by
     one `jq`, and every later read is answered from that. Each read used to
