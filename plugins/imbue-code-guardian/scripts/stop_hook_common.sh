@@ -31,9 +31,25 @@ STOP_HOOK_SCRIPT_NAME="${STOP_HOOK_SCRIPT_NAME:-unknown}"
 # ---------------------------------------------------------------------------
 # Timestamp generation (portable: Linux + macOS)
 # ---------------------------------------------------------------------------
+# A log line is written at every step of a hook that runs at the end of every
+# turn, so it starts no process where bash can do the work itself: each process
+# start is slow on a sandboxed host. bash 5 reads the clock and formats the
+# time on its own; an older one starts date (or perl, for sub-second precision
+# where date has none).
 _STOP_HOOK_TIMESTAMP_METHOD=""
 
 _detect_timestamp_method() {
+    # Taken only when this bash formats a time in the zone a command names for
+    # it, which the two readings of the epoch below show
+    local utc_hour="" offset_hour=""
+    if [[ -n "${EPOCHREALTIME:-}" ]]; then
+        TZ=UTC printf -v utc_hour '%(%H)T' 0 2>/dev/null || true
+        TZ=XXX-9 printf -v offset_hour '%(%H)T' 0 2>/dev/null || true
+        if [[ "$utc_hour" == "00" && "$offset_hour" == "09" ]]; then
+            _STOP_HOOK_TIMESTAMP_METHOD="bash"
+            return
+        fi
+    fi
     local test_ts
     test_ts=$(date -u +"%Y-%m-%dT%H:%M:%S.%NZ" 2>/dev/null) || true
     if [[ "$test_ts" != *"%N"* ]]; then
@@ -49,17 +65,24 @@ _detect_timestamp_method() {
 
 _detect_timestamp_method
 
-_timestamp() {
+# Set _STOP_HOOK_TIMESTAMP to the current time.
+_read_timestamp() {
+    local now
     case "$_STOP_HOOK_TIMESTAMP_METHOD" in
+        bash)
+            # One reading gives the seconds and their six-digit fraction; some locales write its decimal point as a comma
+            now="$EPOCHREALTIME"
+            TZ=UTC printf -v _STOP_HOOK_TIMESTAMP '%(%Y-%m-%dT%H:%M:%S)T.%s000Z' "${now%[.,]*}" "${now#*[.,]}"
+            ;;
         gnu)
-            date -u +"%Y-%m-%dT%H:%M:%S.%NZ"
+            _STOP_HOOK_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.%NZ")
             ;;
         perl)
-            perl -MTime::HiRes=gettimeofday -MPOSIX=strftime \
-                -e '($s,$us)=gettimeofday();printf "%s.%09dZ\n",strftime("%Y-%m-%dT%H:%M:%S",gmtime($s)),$us*1000'
+            _STOP_HOOK_TIMESTAMP=$(perl -MTime::HiRes=gettimeofday -MPOSIX=strftime \
+                -e '($s,$us)=gettimeofday();printf "%s.%09dZ\n",strftime("%Y-%m-%dT%H:%M:%S",gmtime($s)),$us*1000')
             ;;
         basic)
-            date -u +"%Y-%m-%dT%H:%M:%S.000000000Z"
+            _STOP_HOOK_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.000000000Z")
             ;;
     esac
 }
@@ -67,14 +90,15 @@ _timestamp() {
 # ---------------------------------------------------------------------------
 # JSON escaping
 # ---------------------------------------------------------------------------
-_json_escape() {
-    local s="$1"
+# Set the variable named $1 to $2 escaped for JSON embedding.
+_json_escape_into() {
+    local s="$2"
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
     s="${s//$'\n'/\\n}"
     s="${s//$'\r'/\\r}"
     s="${s//$'\t'/\\t}"
-    printf '%s' "$s"
+    printf -v "$1" '%s' "$s"
 }
 
 # ---------------------------------------------------------------------------
@@ -86,13 +110,23 @@ _log_to_file() {
     if [[ -z "$STOP_HOOK_LOG" ]]; then
         return
     fi
-    local ts eid escaped_msg
-    ts=$(_timestamp)
-    eid="evt-$(head -c 16 /dev/urandom | xxd -p)"
-    escaped_msg=$(_json_escape "$msg")
-    mkdir -p "$(dirname "$STOP_HOOK_LOG")" 2>/dev/null || true
+    local eid escaped_msg log_dir
+    _read_timestamp
+    if [[ -n "${SRANDOM:-}" ]]; then
+        printf -v eid 'evt-%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+    else
+        eid="evt-$(head -c 16 /dev/urandom | xxd -p)"
+    fi
+    _json_escape_into escaped_msg "$msg"
+    case "$STOP_HOOK_LOG" in
+        */*) log_dir="${STOP_HOOK_LOG%/*}" ;;
+        *) log_dir="." ;;
+    esac
+    if [[ ! -d "$log_dir" ]]; then
+        mkdir -p "$log_dir" 2>/dev/null || true
+    fi
     printf '{"timestamp":"%s","type":"stop_hook","event_id":"%s","source":"%s","level":"%s","message":"%s","pid":%s}\n' \
-        "$ts" "$eid" "$STOP_HOOK_SCRIPT_NAME" "$level" "$escaped_msg" "$$" >> "$STOP_HOOK_LOG"
+        "$_STOP_HOOK_TIMESTAMP" "$eid" "$STOP_HOOK_SCRIPT_NAME" "$level" "$escaped_msg" "$$" >> "$STOP_HOOK_LOG"
 }
 
 # ---------------------------------------------------------------------------

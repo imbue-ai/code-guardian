@@ -7,6 +7,27 @@ is a version bump plus a merge to `main`; each harness installs the versioned pl
 
 This file starts at 0.5.0. For earlier releases, read the git history.
 
+## [0.7.1]
+
+- The Stop hook finishes sooner when it has nothing to report. Claude Code holds
+  the next turn until every Stop hook exits, so the hook's run time is paid at
+  the end of every turn. On a sandboxed (gVisor) workspace, where each process
+  start costs several milliseconds, an enabled hook that passes on a clean
+  checkout went from 1.20 s to 0.41 s median. It starts about a fifth as many
+  processes and subshells (29, down from 138):
+  - A settings file and its `.local.json` sibling are parsed once per script, by
+    one `jq`, and every later read is answered from that. Each read used to
+    start up to two.
+  - Under bash 5.1 or later a log line starts no process. It used to start
+    `date`, `head`, `xxd`, `dirname` and `mkdir`.
+  - The three listings of the uncommitted-changes check run side by side.
+
+  What a setting resolves to is unchanged (env var, then `.local.json`, then the
+  settings file, then the default), as is every message the hook prints.
+  `config_utils.sh` gains `read_json_config_into` and `read_json_array_into`,
+  which set a variable without a subshell, plus `load_json_config` and
+  `forget_json_configs`.
+
 ## [0.7.0]
 
 - New `stop_hook.reviewable_markdown_paths`: git pathspecs naming `.md` files that

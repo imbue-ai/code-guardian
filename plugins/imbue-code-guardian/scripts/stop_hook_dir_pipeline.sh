@@ -26,6 +26,8 @@
 #   HAS_CHANGES=true|false whether this dir has reviewable changes vs base
 #   PR_NUMBER=<n>         PR number if one exists (empty otherwise)
 #   POLL_CI=true|false    whether the orchestrator should poll CI for this dir
+# Step 3 also leaves <result_file>.untracked and <result_file>.staged beside it;
+# the caller removes them along with the result file.
 #
 # Exit codes:
 #   0 -- non-review steps satisfied for this dir
@@ -35,7 +37,11 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolved without starting a process: this hook runs at the end of every turn,
+# and each process start is slow on a sandboxed host.
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+[[ "$SCRIPT_PATH" == /* ]] || SCRIPT_PATH="$PWD/$SCRIPT_PATH"
+SCRIPT_DIR="${SCRIPT_PATH%/*}"
 
 DIR="${1:?usage: stop_hook_dir_pipeline.sh <dir> <result_file>}"
 RESULT_FILE="${2:?usage: stop_hook_dir_pipeline.sh <dir> <result_file>}"
@@ -48,7 +54,7 @@ export STOP_HOOK_SCRIPT_NAME="dir_pipeline"
 source "$SCRIPT_DIR/config_utils.sh"
 # Per-dir log: each reviewed repo keeps its own pipeline history, as though the
 # hook had run there standalone.
-STOP_HOOK_LOG=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl")
+read_json_config_into STOP_HOOK_LOG "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl"
 # Anchor a relative log path inside the dir.
 case "$STOP_HOOK_LOG" in
     /*) : ;;
@@ -64,8 +70,13 @@ _git() { git -C "$DIR" "$@"; }
 _log_to_file "INFO" "dir pipeline started (dir=$DIR, pid=$$)"
 
 # Defaults written to the result file; overwritten as we learn more.
-HEAD=$(_git rev-parse HEAD 2>/dev/null || echo "unknown")
-BRANCH=$(_git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+# One git names both: the commit on its first line, the branch on its second.
+HEAD="unknown"
+BRANCH="unknown"
+if _head_and_branch=$(_git rev-parse HEAD --abbrev-ref HEAD 2>/dev/null); then
+    HEAD="${_head_and_branch%%$'\n'*}"
+    BRANCH="${_head_and_branch#*$'\n'}"
+fi
 PR_NUMBER=""
 POLL_CI=false
 
@@ -107,7 +118,7 @@ fi
 # =========================================================================
 # Step 3: Uncommitted changes enforcement
 # =========================================================================
-REQUIRE_COMMITTED=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.require_committed" "true")
+read_json_config_into REQUIRE_COMMITTED "$REVIEWER_SETTINGS" "stop_hook.require_committed" "true"
 
 # Paths whose uncommitted changes are expected machine-generated state
 # (e.g. a vendored subtree a dev loop rsyncs into the working tree).
@@ -118,16 +129,25 @@ REQUIRE_COMMITTED=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.require_com
 # merge that was blocked purely by this generated state from a real conflict.
 EXEMPT_PATHS=()
 EXEMPT_PATHSPECS=()
+_exempt_paths=""
+read_json_array_into _exempt_paths "$REVIEWER_SETTINGS" "stop_hook.uncommitted_exempt_paths"
 while IFS= read -r _p; do
     [ -z "$_p" ] && continue
     EXEMPT_PATHS+=("$_p")
     EXEMPT_PATHSPECS+=(":(exclude)$_p")
-done < <(read_json_array "$REVIEWER_SETTINGS" "stop_hook.uncommitted_exempt_paths")
+done <<< "$_exempt_paths"
 
 if [[ "$REQUIRE_COMMITTED" == "true" ]]; then
-    untracked=$(_git ls-files --others --exclude-standard -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"})
-    staged=$(_git diff --cached --name-only -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"})
+    # The three listings are independent, so they run side by side.
+    _git ls-files --others --exclude-standard -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"} > "$RESULT_FILE.untracked" &
+    _untracked_pid=$!
+    _git diff --cached --name-only -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"} > "$RESULT_FILE.staged" &
+    _staged_pid=$!
     unstaged=$(_git diff --name-only -- ${EXEMPT_PATHSPECS[@]+"${EXEMPT_PATHSPECS[@]}"})
+    wait "$_untracked_pid"
+    wait "$_staged_pid"
+    untracked=$(< "$RESULT_FILE.untracked")
+    staged=$(< "$RESULT_FILE.staged")
 
     if [[ -n "$untracked" ]] || [[ -n "$staged" ]] || [[ -n "$unstaged" ]]; then
         _dir_err "ERROR: Uncommitted changes detected. All changes must be committed before this hook can run."
@@ -165,12 +185,12 @@ fi
 # override for non-root dirs; read_json_config treats an empty env var as
 # unset and falls through to the dir's settings(.local).json.
 if [[ "$DIR" == "." ]]; then
-    BASE_BRANCH=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.base_branch" "main")
+    read_json_config_into BASE_BRANCH "$REVIEWER_SETTINGS" "stop_hook.base_branch" "main"
 else
-    BASE_BRANCH=$(CODE_GUARDIAN_STOP_HOOK__BASE_BRANCH="" read_json_config "$REVIEWER_SETTINGS" "stop_hook.base_branch" "main")
+    CODE_GUARDIAN_STOP_HOOK__BASE_BRANCH="" read_json_config_into BASE_BRANCH "$REVIEWER_SETTINGS" "stop_hook.base_branch" "main"
 fi
-REMOTE=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.remote" "origin")
-FETCH_AND_MERGE=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.fetch_and_merge" "true")
+read_json_config_into REMOTE "$REVIEWER_SETTINGS" "stop_hook.remote" "origin"
+read_json_config_into FETCH_AND_MERGE "$REVIEWER_SETTINGS" "stop_hook.fetch_and_merge" "true"
 
 # Every path git names in a "would be overwritten by merge" refusal is, by
 # definition, both dirty in the working tree and written by the incoming merge
@@ -343,12 +363,15 @@ if [[ "$FETCH_AND_MERGE" == "true" ]]; then
         done
     fi
     HEAD="$NEW_HEAD"
+    # A merge can bring in a new version of this dir's settings, and the steps
+    # below read theirs as the merge left them.
+    forget_json_configs
 fi
 
 # =========================================================================
 # Step 5: Docs-only / empty-diff detection -- decides review participation
 # =========================================================================
-SKIP_INFORMATIONAL=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.skip_informational" "true")
+read_json_config_into SKIP_INFORMATIONAL "$REVIEWER_SETTINGS" "stop_hook.skip_informational" "true"
 HAS_CHANGES=true
 
 if [[ "$SKIP_INFORMATIONAL" == "true" ]]; then
@@ -358,12 +381,18 @@ if [[ "$SKIP_INFORMATIONAL" == "true" ]]; then
     else
         # A diff with no files, or only .md files, both leave NON_MD_FILES empty.
         CHANGED_FILES=$(_git diff --name-only "$REMOTE/$BASE_BRANCH"...HEAD 2>/dev/null || echo "")
-        NON_MD_FILES=$(echo "$CHANGED_FILES" | grep -v '\.md$' || true)
+        NON_MD_FILES=""
+        while IFS= read -r _f; do
+            [[ -z "$_f" || "$_f" == *.md ]] && continue
+            NON_MD_FILES="$NON_MD_FILES$_f"$'\n'
+        done <<< "$CHANGED_FILES"
         REVIEWABLE_MD_PATHS=()
+        _reviewable_md_paths=""
+        read_json_array_into _reviewable_md_paths "$REVIEWER_SETTINGS" "stop_hook.reviewable_markdown_paths"
         while IFS= read -r _p; do
             [ -z "$_p" ] && continue
             REVIEWABLE_MD_PATHS+=("$_p")
-        done < <(read_json_array "$REVIEWER_SETTINGS" "stop_hook.reviewable_markdown_paths")
+        done <<< "$_reviewable_md_paths"
         REVIEWABLE_MD_FILES=""
         if [[ -z "$NON_MD_FILES" && -n "${REVIEWABLE_MD_PATHS[0]:-}" ]]; then
             REVIEWABLE_MD_FILES=$(_git diff --name-only "$REMOTE/$BASE_BRANCH"...HEAD -- "${REVIEWABLE_MD_PATHS[@]}" 2>/dev/null || echo "")
@@ -384,7 +413,7 @@ fi
 # =========================================================================
 # Step 6: Ensure PR exists (so CI can start early)
 # =========================================================================
-CI_ENABLED=$(read_json_config "$REVIEWER_SETTINGS" "ci.is_enabled" "true")
+read_json_config_into CI_ENABLED "$REVIEWER_SETTINGS" "ci.is_enabled" "true"
 
 if [[ "$CI_ENABLED" == "true" ]]; then
     if "$SCRIPT_DIR/stop_hook_pr_and_ci.sh" ensure-pr "$DIR"; then
