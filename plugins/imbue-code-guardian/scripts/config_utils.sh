@@ -182,7 +182,7 @@ read_json_config_into() {
 
     load_json_config "$_config_path"
 
-    # Local overrides take precedence. Derive .local.json path: foo/bar.json -> foo/bar.local.json
+    # Local overrides take precedence.
     local _config_tag _config_file _config_status _config_found
     for _config_tag in L M; do
         _config_status=0
@@ -191,9 +191,10 @@ read_json_config_into() {
         if [ "$_config_status" -eq 0 ]; then
             _config_found="$_CONFIG_VALUE"
         elif [ "$_config_status" -eq 2 ]; then
-            # Dotted keys like "ci.is_enabled" are already jq paths once prefixed with a dot
+            # Derive .local.json path: foo/bar.json -> foo/bar.local.json
             _config_file="$_config_path"
             [ "$_config_tag" = L ] && _config_file="${_config_path%.json}.local.json"
+            # Dotted keys like "ci.is_enabled" are already jq paths once prefixed with a dot
             _config_found=$(jq -r "if .$_config_key == null then empty else .$_config_key end" "$_config_file" 2>/dev/null) || true
         fi
         if [ -n "$_config_found" ]; then
