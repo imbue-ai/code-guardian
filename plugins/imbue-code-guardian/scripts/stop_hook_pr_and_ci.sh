@@ -22,7 +22,11 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolved without starting a process: this hook runs at the end of every turn,
+# and each process start is slow on a sandboxed host.
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+[[ "$SCRIPT_PATH" == /* ]] || SCRIPT_PATH="$PWD/$SCRIPT_PATH"
+SCRIPT_DIR="${SCRIPT_PATH%/*}"
 export STOP_HOOK_SCRIPT_NAME="pr_and_ci"
 # shellcheck source=config_utils.sh
 source "$SCRIPT_DIR/config_utils.sh"
@@ -37,7 +41,7 @@ _ensure_pr() {
     current_branch=$(git rev-parse --abbrev-ref HEAD)
 
     local require_pr
-    require_pr=$(read_json_config "$REVIEWER_SETTINGS" "ci.require_pr" "true")
+    read_json_config_into require_pr "$REVIEWER_SETTINGS" "ci.require_pr" "true"
 
     _log_to_file "INFO" "ensure-pr started (branch=$current_branch, require_pr=$require_pr)"
 
@@ -107,8 +111,8 @@ _poll_ci() {
     fi
 
     local ci_timeout ci_interval
-    ci_timeout=$(read_json_config "$REVIEWER_SETTINGS" "ci.timeout" "600")
-    ci_interval=$(read_json_config "$REVIEWER_SETTINGS" "ci.poll_interval" "15")
+    read_json_config_into ci_timeout "$REVIEWER_SETTINGS" "ci.timeout" "600"
+    read_json_config_into ci_interval "$REVIEWER_SETTINGS" "ci.poll_interval" "15"
 
     _log_to_file "INFO" "poll-ci started (pr=$pr_number, timeout=$ci_timeout, interval=$ci_interval)"
 
@@ -151,7 +155,7 @@ fi
 cd "$TARGET_DIR"
 
 # Per-dir logging (relative log path is anchored inside the dir by the cd above).
-STOP_HOOK_LOG=$(read_json_config "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl")
+read_json_config_into STOP_HOOK_LOG "$REVIEWER_SETTINGS" "stop_hook.log_file" ".reviewer/logs/stop_hook.jsonl"
 export STOP_HOOK_LOG
 # shellcheck source=stop_hook_common.sh
 source "$SCRIPT_DIR/stop_hook_common.sh"
