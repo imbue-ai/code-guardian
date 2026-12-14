@@ -53,7 +53,8 @@ _config_env_var_name() {
 #   E  an array of such values (present even when it has no elements)
 #   C  an object, or an array holding one; read from the file when asked for
 # A value has its backslashes doubled and its newlines written as \n, so it
-# stays on its line and printf's %b turns it back.
+# stays on its line and printf's %b turns it back. A setting whose path holds a
+# key with a dot in it is left out: a dotted name never reached it in jq.
 _CONFIG_SETTINGS=$'\n'
 # The config paths already parsed, one per line.
 _CONFIG_PARSED_PATHS=$'\n'
@@ -69,7 +70,7 @@ _config_print_settings() { # <config_path> <local_path> <file>...
         . as $document
         | (if input_filename == $local_path then "L" else "M" end) as $tag
         | paths
-        | select(all(.[]; type == "string")) as $path
+        | select(all(.[]; type == "string" and (contains(".") | not))) as $path
         | ($document | getpath($path)) as $value
         | ($path | join(".")) as $key
         | (if ($value | type) == "array" then

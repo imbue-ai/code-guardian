@@ -118,6 +118,17 @@ class ConfigUtilsTests(unittest.TestCase):
                     self.assertEqual(self.read(shell, "ci.timeout"), "5")
                     self.assertEqual(self.read(shell, "stop_hook.base_branch"), "DEFAULT")
 
+    def test_a_key_with_a_dot_in_it_is_not_read_as_a_nested_setting(self):
+        self.settings.write_text(json.dumps({"stop_hook": {"base_branch": "main"}, "ci": {"timeout": 5}}))
+        self.local_settings.write_text(
+            json.dumps({"stop_hook.base_branch": "flat", "ci": {"time.out": 9}, "stop_hook.paths": ["p"]})
+        )
+        for shell in _shells():
+            with self.subTest(shell=shell):
+                self.assertEqual(self.read(shell, "stop_hook.base_branch"), "main")
+                self.assertEqual(self.read(shell, "ci.time.out"), "DEFAULT")
+                self.assertEqual(self.read_array(shell, "stop_hook.paths"), [])
+
     def test_the_settings_files_are_parsed_once_however_many_settings_are_read(self):
         self.settings.write_text(json.dumps(SETTINGS))
         self.local_settings.write_text(json.dumps(LOCAL_SETTINGS))
