@@ -197,4 +197,8 @@ fi
 # The per-commit gates (autofix, conversation) may fire again after new commits.
 echo "" >&2
 echo "Note: these gates may fire again after you make changes. /verify-conversation is incremental and only reviews new content. For /autofix, the default is to run the full check, but if your changes since the last autofix run are focused, you may pass instructions telling it to focus on the diff since the last run (while still providing the true base branch)." >&2
+if [[ "${CODE_GUARDIAN_HARNESS:-}" != "codex" ]]; then
+    echo "" >&2
+    echo "The review agents these commands start can run in the background. While a background subagent is running, this hook lets you end your turn without checking anything; its result starts your next turn, and the hook checks again when that turn ends." >&2
+fi
 exit 2

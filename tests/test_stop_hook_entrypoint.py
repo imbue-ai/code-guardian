@@ -33,9 +33,10 @@ class ClaudeStopHookEntrypointTests(unittest.TestCase):
             "ci": {"is_enabled": False},
         }))
 
-    def run_hook(self, env=None, cwd=None):
+    def run_hook(self, env=None, cwd=None, background_tasks=None):
+        hook_input = json.dumps({} if background_tasks is None else {"background_tasks": background_tasks})
         return subprocess.run(
-            ["bash", str(ENTRYPOINT)], input="{}", text=True, capture_output=True,
+            ["bash", str(ENTRYPOINT)], input=hook_input, text=True, capture_output=True,
             cwd=cwd or self.repo, env=env or self.env, timeout=20,
         )
 
@@ -72,6 +73,30 @@ class ClaudeStopHookEntrypointTests(unittest.TestCase):
         result = self.run_hook()
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Uncommitted changes", result.stderr)
+
+    def test_running_background_subagent_lets_the_turn_end_unchecked(self):
+        self.write_settings("true")
+        result = self.run_hook(background_tasks=[
+            {"id": "a1", "type": "shell", "status": "running", "description": "server", "command": "npm start"},
+            {"id": "a2", "type": "subagent", "status": "running", "description": "fix pass",
+             "agent_type": "imbue-code-guardian:verify-and-fix"},
+        ])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Uncommitted changes", result.stderr)
+
+    def test_background_work_other_than_a_running_subagent_is_still_checked(self):
+        self.write_settings("true")
+        cases = {
+            "running shell": [{"id": "s1", "type": "shell", "status": "running", "description": "server",
+                               "command": "npm start"}],
+            "finished subagent": [{"id": "a1", "type": "subagent", "status": "completed", "description": "probe",
+                                   "agent_type": "general-purpose"}],
+        }
+        for name, background_tasks in cases.items():
+            with self.subTest(name):
+                result = self.run_hook(background_tasks=background_tasks)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Uncommitted changes", result.stderr)
 
 
 if __name__ == "__main__":

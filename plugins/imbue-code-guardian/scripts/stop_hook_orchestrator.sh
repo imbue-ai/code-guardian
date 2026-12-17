@@ -6,7 +6,8 @@
 # one or more git working directories (the root repo plus any
 # stop_hook.additional_git_directories):
 #
-#   1. Check enabled_when condition (once, from the ROOT config)
+#   1. Check enabled_when condition (once, from the ROOT config), and pass
+#      without checking anything while a background subagent is running
 #   2. Resolve + validate the set of reviewed dirs
 #   3. Stuck agent detection (safety hatch, keyed on the composite state of all dirs)
 #   4. Per-dir non-review pipeline, run concurrently (uncommitted check,
@@ -29,8 +30,9 @@
 
 set -euo pipefail
 
-# Drain stdin so downstream commands don't accidentally consume the hook JSON
-IFS= read -r -d '' _ 2>/dev/null || true
+# Read the hook JSON here, which also keeps downstream commands from consuming it
+HOOK_INPUT=""
+IFS= read -r -d '' HOOK_INPUT 2>/dev/null || true
 
 # Resolved without starting a process: this hook runs at the end of every turn,
 # and each process start is slow on a sandboxed host.
@@ -109,6 +111,21 @@ _on_signal() {
 for _sig in HUP INT QUIT TERM PIPE; do
     trap "_on_signal $_sig" "$_sig"
 done
+
+# A turn that ends while a background subagent runs is a pause, not a finish:
+# Claude Code lists the subagent in the Stop input's background_tasks, and its
+# completion notification starts the next turn, whose Stop runs this hook again.
+# Checking now would block an agent that is only waiting (e.g. on autofix's
+# verify-and-fix) and merge into a tree that subagent may be editing. Shell and
+# monitor tasks don't count: a session can end with one still running, so
+# passing for them could skip review entirely. Codex sends no background_tasks.
+if [[ "$HOOK_INPUT" == *subagent* ]]; then
+    RUNNING_SUBAGENTS=$(jq -r '[.background_tasks[]? | select(.type == "subagent" and .status == "running") | .agent_type // "unnamed"] | join(", ")' <<< "$HOOK_INPUT" 2>/dev/null || true)
+    if [[ -n "$RUNNING_SUBAGENTS" ]]; then
+        _log_to_file "INFO" "Background subagents still running ($RUNNING_SUBAGENTS); passing until a turn ends without them"
+        exit 0
+    fi
+fi
 
 # =========================================================================
 # Step 2: Resolve + validate the reviewed dirs (root + additional)

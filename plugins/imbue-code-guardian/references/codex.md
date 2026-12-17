@@ -19,6 +19,9 @@ Code. The differences below apply to every skill and to its delegated agents.
   inputs the skill requests. Use Codex's native spawn and wait tools. If those
   tools are unavailable, report that the independent review cannot run; do not
   replace it with self-review or write a pass marker.
+- Wait for each agent with the native wait tool before ending your turn. A skill
+  may say you can end your turn while its agent runs in the background; that
+  holds only in Claude Code, whose Stop hook can see running subagents.
 - Inherit the current Codex model instead of requesting `haiku`, `opus`, or
   `opus[1m]`. The transcript size limit still applies; if the model cannot fit
   the selected transcripts, narrow the scope with the user before reviewing.
