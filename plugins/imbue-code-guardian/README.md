@@ -68,15 +68,16 @@ To turn enforcement off entirely, run `/imbue-code-guardian:reviewer-disable`; r
 
 When enabled, the stop hook orchestrator runs every time the agent finishes a response. It reviews the root repo plus any [additional directories](#reviewing-multiple-directories). The full pipeline:
 
-1. **Stuck agent detection** -- if the hook has blocked N consecutive times at the same state (across all reviewed dirs), let the agent through to prevent infinite loops.
-2. **Per-dir non-review steps** (run concurrently, one set per reviewed dir, each scoped to that repo):
+1. **Waiting on a background subagent** (Claude Code only) -- if the Stop input lists a running subagent in `background_tasks`, the turn is a pause rather than a finish: the hook lets it end without checking anything, and checks at the end of the turn the subagent's result starts. This lets `/autofix` run its fix agent in the background without tripping the gates. Running shell and monitor tasks don't count, since a session can end with one still running.
+2. **Stuck agent detection** -- if the hook has blocked N consecutive times at the same state (across all reviewed dirs), let the agent through to prevent infinite loops.
+3. **Per-dir non-review steps** (run concurrently, one set per reviewed dir, each scoped to that repo):
    - **Uncommitted changes check** -- all changes must be committed (or gitignored) before the hook passes.
    - **Fetch and merge base branch** -- fetches all remotes, merges the base branch, and pushes merge commits.
    - **Docs-only / empty-diff detection** -- if only `.md` files changed (or nothing changed) vs base, that dir needs no review/PR, unless one of them is under `stop_hook.reviewable_markdown_paths`.
    - **Push + PR check** -- pushes to the remote and verifies a PR exists (so CI starts early). If no PR exists and `ci.require_pr` is true, blocks to create one.
-3. **Unified review gates** (once per cycle, covering every reviewed dir): autofix (per-commit), architecture verification (per-branch), conversation review (per-commit, session-scoped/root-only). One `/autofix` and one `/verify-architecture` cover all dirs.
-4. **CI gate** -- once review gates pass, polls each dir's PR check status until complete.
-5. **Unified report** -- all unsatisfied dirs/gates are reported together so the agent knows everything it still needs to do.
+4. **Unified review gates** (once per cycle, covering every reviewed dir): autofix (per-commit), architecture verification (per-branch), conversation review (per-commit, session-scoped/root-only). One `/autofix` and one `/verify-architecture` cover all dirs.
+5. **CI gate** -- once review gates pass, polls each dir's PR check status until complete.
+6. **Unified report** -- all unsatisfied dirs/gates are reported together so the agent knows everything it still needs to do.
 
 ## Skills
 

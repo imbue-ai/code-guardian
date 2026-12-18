@@ -57,7 +57,7 @@ Repeat up to 10 times:
 3. Spawn a single `verify-and-fix` Agent, providing it with the **whole review set**:
    - For each dir: its path, its `base_branch`, and its `pre_iteration_head`.
    - The issue categories path: `.reviewer/code-issue-categories.md` at the root if it exists, otherwise `${CLAUDE_PLUGIN_ROOT}/agents/categories/code-issue-categories.md`. (If a dir has its own `{dir}/.reviewer/code-issue-categories.md`, pass that for that dir.)
-4. Wait for the agent to finish.
+4. Wait for the agent to finish (see "While the agent runs" below).
 5. Check whether HEAD moved in ANY dir: compare `git -C {dir} rev-parse HEAD` to that dir's `pre_iteration_head`.
 6. If no dir's HEAD moved, no fixes were made anywhere. The change is clean (or remaining issues are unfixable). Stop looping.
 7. If any dir's HEAD moved, continue to the next iteration.
@@ -66,9 +66,12 @@ Important:
 - Do NOT explore code, plan, or fix anything yourself. The agent does all the work, across all repos.
 - Each iteration gets a fresh-context agent, which is the whole point.
 - Do NOT pass the agent any information about previous iterations or previous fixes. It operates from a clean slate every time.
-- You MUST explicitly wait for the `verify-and-fix` agent task to finish--do *not* simply finish your response!
-- You MUST use your ability to wait for your own Task or Agent primitives in order to wait for the agent! Do not try to sleep or poll--that is inefficient and unreliable.
-- Do *NOT* make any changes or run any tests or commands yourself while the above loop is running! That will be handled by the agent.
+
+While the agent runs:
+- Do *NOT* touch any dir in the review set: no edits, commits, tests, or git commands that change its state. The agent is editing and committing there, and it runs the tests itself.
+- You may run the `verify-and-fix` agent in the background and keep working on things that leave the review set alone, such as `/verify-conversation`, checking CI, or answering the user.
+- When you have nothing else to do, end your turn. The agent's completion notification starts your next turn; pick the loop up at step 5 there. The Stop hook lets a turn end without checking anything while a background subagent is running, so ending your turn does not trip the review gates. Do not sleep or poll to wait for the agent.
+- Your work is not finished until the loop and Phase 4 are done. Do not report the task as complete while the agent is still running.
 
 ## Phase 4: Review
 

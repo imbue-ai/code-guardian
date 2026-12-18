@@ -7,6 +7,24 @@ is a version bump plus a merge to `main`; each harness installs the versioned pl
 
 This file starts at 0.5.0. For earlier releases, read the git history.
 
+## [0.8.0]
+
+- In Claude Code, the Stop hook lets a turn end without checking anything while a
+  background subagent is still running. Claude Code lists running background work
+  in the Stop input's `background_tasks`, and the subagent's completion starts the
+  next turn, so the hook checks at the end of that turn instead. Before, a turn
+  that ended to wait for a review agent was blocked and told to run the review it
+  was already running. Agents kept every turn open until `/autofix`'s fix agent
+  finished, and could do nothing else meanwhile. Running shell and monitor tasks
+  don't count, since a session can end with one still running. Codex sends no
+  `background_tasks`, so its hook is unchanged.
+- `/autofix` may run its `verify-and-fix` agent in the background. While it runs,
+  the agent may do work outside the review set (`/verify-conversation`, CI checks,
+  answering the user), and ends its turn when it has nothing else to do. In Codex,
+  every skill still waits for its agents before ending the turn.
+- The Stop hook's gate report says review agents can run in the background
+  (Claude Code only).
+
 ## [0.7.1]
 
 - The Stop hook finishes sooner when it has nothing to report. Claude Code holds
